@@ -15,6 +15,8 @@ export interface Reservation {
 }
 export interface State {
   now: number;
+  /** Null until someone names the household. Missing until the database has the latest setup.sql. */
+  name?: string | null;
   /** Set once the alerts function is running. */
   alertKey?: string | null;
   people: { id: number; name: string }[]; bathrooms: Bathroom[]; reservations: Reservation[] }

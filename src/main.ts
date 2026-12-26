@@ -166,6 +166,7 @@ const doorButtons = (chosen: Door) => (Object.keys(DOORS) as Door[])
 function draw() {
   $('hello').hidden = !!key;
   $('app').hidden = !state;
+  document.title = state?.name ? `${state.name} · Reserveme` : 'Reserveme';
   if (!state) return;
   const b = bath(), t = now(), all = state.reservations, visit = b.visit;
   const reserved = waiting(b, all), held = b.status === 'held' ? reserved[0] : undefined;
@@ -173,6 +174,8 @@ function draw() {
   const who = visit?.who ?? held?.who ?? (b.status === 'turn' ? b.line[0]!.who : '');
   const mine = isMe(who), left = visit ? visit.until - t : 0, limit = countdown(deadline(b, all) - t);
 
+  text('open-house', state.name || 'Household');
+  text('house-title', state.name || 'Your household');
   text('open-names', me ? `I'm ${me}` : 'Who are you?');
   $('open-alerts').hidden = !state.alertKey;
   text('open-alerts', wants.length ? 'Alerts on' : 'Alert me');
@@ -307,7 +310,11 @@ $('create').onsubmit = (e) => {
   e.preventDefault();
   void submit($('create'), 'create-error', async () => {
     const request = ++requests, made = await createHousehold(input('first-bath').value);
-    enter(made.key, made.state, request);
+    const name = input('first-name').value.trim();
+    // The household exists by now, so if naming it fails, carry on. They can add it on the next screen.
+    const named = name ? await householdAction(made.key, 'rename_household', { name }).catch(() => null) : null;
+    enter(made.key, named?.state ?? made.state, request);
+    input('first-name').value = '';
     openHouse();
   });
 };
@@ -432,6 +439,8 @@ $('alerts-off').onclick = () => { stopAlerts(); dialog('alerts').close(); say('A
 
 function openHouse() {
   $('house-key').textContent = key;
+  $('house-naming').hidden = state!.name === undefined;
+  input('house-name').value = state!.name ?? '';
   $('copy-key').textContent = 'Copy key';
   $('copy-link').textContent = 'Copy link';
   drawBaths();
@@ -449,6 +458,11 @@ async function copy(id: string, value: string) {
 }
 $('copy-key').onclick = () => copy('copy-key', key);
 $('copy-link').onclick = () => copy('copy-link', houseLink());
+$('house-name').onchange = async () => {
+  const name = input('house-name').value.trim();
+  await act('rename_household', { name }, name ? 'Name saved' : 'Name removed');
+  input('house-name').value = state?.name ?? '';
+};
 $('bath-list').onchange = async (e) => {
   const field = e.target as HTMLInputElement;
   await act('rename_bathroom', { bathroom: Number(field.dataset.rename), name: field.value }, 'Name saved');

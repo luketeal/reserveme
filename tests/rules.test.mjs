@@ -328,3 +328,15 @@ test('every update and delete has a WHERE, because Supabase refuses ones that do
   assert.ok(found.length > 10);
   assert.deepEqual(found.filter((s) => !/\bwhere\b/.test(s)), []);
 });
+
+test('a household can be named, renamed and unnamed, without touching others', async () => {
+  const other = await d.rpc.create('Main');
+  assert.equal((await d.rpc.state(key)).name, null);
+  const rename = async (name) => (await d.rpc.act(key, 'rename_household', { name })).state.name;
+  assert.equal(await rename('  The   Burrow '), 'The Burrow');
+  assert.equal((await d.rpc.state(key)).name, 'The Burrow');
+  await assert.rejects(rename('x'.repeat(25)), /bad_name/);
+  assert.equal((await d.rpc.state(key)).name, 'The Burrow');
+  assert.equal(await rename('   '), null);
+  assert.equal((await d.rpc.state(other.key)).name, null);
+});
