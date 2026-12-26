@@ -70,6 +70,17 @@ create table if not exists app.reservations (
     where (status in ('waiting', 'in'))
 );
 
+-- Knocks on a bathroom in use. They last only as long as the visit.
+create table if not exists app.knocks (
+  id bigint generated always as identity primary key,
+  bathroom_id bigint not null references app.bathrooms on delete cascade,
+  person_id bigint not null references app.people on delete cascade,
+  knocked_at timestamptz not null,
+  reply text check (reply in ('come_in', 'wait')),
+  replied_at timestamptz,
+  unique (bathroom_id, person_id)
+);
+
 create table if not exists app.household_creations (
   at timestamptz not null,
   ip_hash text not null
@@ -80,6 +91,7 @@ alter table app.people enable row level security;
 alter table app.bathrooms enable row level security;
 alter table app.line enable row level security;
 alter table app.reservations enable row level security;
+alter table app.knocks enable row level security;
 alter table app.household_creations enable row level security;
 revoke all on all tables in schema app from public, anon, authenticated;
 revoke all on all sequences in schema app from public, anon, authenticated;
@@ -142,6 +154,7 @@ begin
            greatest(least(upper(r.during), at), lower(r.during) + interval '1 minute'))
     from app.bathrooms b
    where b.id = p_bath and r.id = b.visit_reservation;
+  delete from app.knocks where bathroom_id = p_bath;
   update app.bathrooms
      set visit_id = null, visit_person = null, visit_until = null, visit_reservation = null,
          visit_door = 'private', free_since = at, up_entry = null, up_at = null
@@ -240,7 +253,10 @@ language sql stable set search_path = '' as $$
         'upAt', app.ms(b.up_at),
         'line', coalesce((select jsonb_agg(jsonb_build_object('id', l.id, 'who', p.name, 'minutes', l.minutes) order by l.id)
                             from app.line l join app.people p on p.id = l.person_id
-                           where l.bathroom_id = b.id), '[]')) order by b.id)
+                           where l.bathroom_id = b.id), '[]'),
+        'knocks', coalesce((select jsonb_agg(jsonb_build_object('id', k.id, 'who', p.name, 'at', app.ms(k.knocked_at), 'reply', k.reply) order by k.knocked_at, k.id)
+                              from app.knocks k join app.people p on p.id = k.person_id
+                             where k.bathroom_id = b.id and greatest(k.knocked_at, k.replied_at) > t - interval '2 minutes'), '[]')) order by b.id)
       from app.bathrooms b where b.household_id = hid), '[]'),
     'reservations', coalesce((select jsonb_agg(jsonb_build_object(
         'id', r.id, 'bathroom', r.bathroom_id, 'who', p.name, 'start', app.ms(lower(r.during)),
@@ -328,7 +344,7 @@ begin
     raise exception 'bad_request';
   end if;
   -- These change a visit, so it must still be the one the person saw.
-  if p_action in ('done', 'add_time', 'set_door')
+  if p_action in ('done', 'add_time', 'set_door', 'knock', 'answer_knock')
      and (b.visit_id is null or b.visit_id is distinct from (a ->> 'visit')::bigint) then
     raise exception 'changed';
   end if;
@@ -369,6 +385,18 @@ begin
     update app.bathrooms set visit_until = greatest(visit_until, t) + make_interval(mins => mins) where id = bid;
   when 'set_door' then
     update app.bathrooms set visit_door = v_door where id = bid;
+  when 'knock' then
+    pid := app.person(hid, a ->> 'person');
+    if pid = b.visit_person then raise exception 'already'; end if;
+    if exists (select 1 from app.knocks where bathroom_id = bid and person_id = pid and knocked_at > t - interval '10 seconds') then
+      raise exception 'just_knocked';
+    end if;
+    insert into app.knocks (bathroom_id, person_id, knocked_at) values (bid, pid, t)
+      on conflict (bathroom_id, person_id) do update set knocked_at = t, reply = null, replied_at = null;
+  when 'answer_knock' then
+    if coalesce(a ->> 'reply', '') not in ('come_in', 'wait') then raise exception 'bad_request'; end if;
+    update app.knocks set reply = a ->> 'reply', replied_at = t where id = (a ->> 'knock')::bigint and bathroom_id = bid;
+    if not found then raise exception 'changed'; end if;
   when 'reserve' then -- a new one, or a change when "reservation" is given
     s := to_timestamp((a ->> 'start')::bigint / 1000);
     if mins is null or mins not in (15, 30, 45, 60) or s is null or extract(epoch from s)::bigint % 900 <> 0 then

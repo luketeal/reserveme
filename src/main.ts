@@ -1,7 +1,8 @@
 import '@fontsource-variable/outfit';
 import './style.css';
 import { ApiError, createHousehold, explain, householdAction, householdState } from './api';
-import type { Bathroom, Door, Reservation, State } from './api';
+import type { Bathroom, Door, Reply, Reservation, State } from './api';
+import { playKnock } from './knock';
 import { GRACE, MIN, deadline, lineTimes, newcomer, waiting } from './plan';
 
 const $ = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
@@ -18,6 +19,8 @@ const DOORS: Record<Door, { choice: string; lock: string; color: string; hint: s
   knock: { choice: 'Knock first', lock: 'Knock', color: '#7a6a45', hint: 'Knock first if you need to come in. ' },
   open: { choice: 'Come in', lock: 'Come in', color: '#3f7076', hint: 'You can come in. ' },
 };
+
+const REPLIES: Record<Reply, string> = { come_in: 'Come in', wait: 'Just a minute' };
 
 // ------------------------------------------------------------------ state
 
@@ -65,6 +68,11 @@ function notice(before: State, next: State) {
       const was = before.reservations.find((x) => x.id === r.id);
       if (r.bathroom === b.id && r.status === 'lost' && was?.status === 'waiting')
         return say(`${isMe(r.who) ? 'You' : r.who} didn't check in, so the ${time(r.start)} reservation was released`);
+    }
+    for (const k of b.knocks ?? []) {
+      const was = old.knocks?.find((x) => x.id === k.id && x.at === k.at);
+      if (!was && !k.reply && isMe(b.visit?.who)) { playKnock(); return say(`${k.who} is knocking on ${b.name}`); }
+      if (was && k.reply && k.reply !== was.reply && isMe(k.who)) return say(`${b.visit?.who} says: ${REPLIES[k.reply]}`);
     }
     if (busy) continue; // our own tap caused it
     if (isMe(old.visit?.who) && b.visit?.id !== old.visit!.id) return say("You've been marked as done");
@@ -191,6 +199,13 @@ function draw() {
   const times = lineTimes(b, all, t), place = b.line.findIndex((l) => isMe(l.who));
   let acts = '';
   if (visit) {
+    if (mine) for (const k of b.knocks ?? []) if (!k.reply)
+      acts += `<div class="knock"><p class="label">${esc(k.who)} is knocking</p><div class="row">${(Object.keys(REPLIES) as Reply[]).map((r) => `<button class="main" data-reply="${r}" data-id="${k.id}">${REPLIES[r]}</button>`).join('')}</div></div>`;
+    const sent = b.knocks?.find((k) => isMe(k.who));
+    if (!mine && b.knocks && visit.door !== 'open') {
+      const wait = sent && t - sent.at < 10_000;
+      acts += `<div class="row"><button class="quiet" data-act="knock" ${wait ? 'disabled' : ''}>${sent ? 'Knock again' : 'Knock'}</button>${sent ? `<span aria-live="polite">${sent.reply ? `${esc(who)} says: ${REPLIES[sent.reply]}` : 'You knocked. No answer yet.'}</span>` : ''}</div>`;
+    }
     acts += `<button class="${mine ? 'main' : 'quiet'}" data-act="done">${mine ? "I'm done" : `Mark ${esc(who)} as done`}</button>`;
     if (mine) acts += `<div><p class="label">Need longer?</p><div class="chips three">${[2, 5, 10].map((m) => `<button data-more="${m}">+${m} min</button>`).join('')}</div></div>
       <div><p class="label">Can others come in?</p><div class="chips three">${doorButtons(visit.door)}</div></div>`;
@@ -322,7 +337,9 @@ function be(name: string) {
   draw();
   const then = afterName;
   afterName = null;
-  then?.();
+  // Save a new name straight away. An action that was waiting for it saves it too.
+  if (then) then();
+  else if (!state!.people.some((p) => same(p.name, me))) void act('add_person', { person: me }, `${me} added`);
 }
 $('names').onsubmit = (e) => { e.preventDefault(); if (input('new-name').value.trim()) be(input('new-name').value); else input('new-name').focus(); };
 $('name-list').onclick = (e) => {
@@ -398,12 +415,14 @@ $('days').onclick = (e) => {
 $('acts').onclick = (e) => {
   const button = (e.target as HTMLElement).closest('button');
   if (!button) return;
-  const b = bath(), { need, more, door, act: action, id } = button.dataset;
+  const b = bath(), { need, more, door, act: action, id, reply } = button.dataset;
   const visit = { bathroom: b.id, visit: b.visit?.id };
   if (need) withName(() => void act('need', { bathroom: b.id, person: me, minutes: Number(need) }, (r) =>
     r.id ? say("You're in line", () => void act('leave_line', { entry: r.id })) : say("You're in")));
   if (more) void act('add_time', { ...visit, minutes: Number(more) }, `Added ${more} min`);
   if (door) void act('set_door', { ...visit, door }, `Door set to ${DOORS[door as Door].choice.toLowerCase()}`);
+  if (reply) void act('answer_knock', { ...visit, knock: Number(id), reply }, 'Answered');
+  if (action === 'knock') withName(() => void act('knock', { ...visit, person: me }, 'You knocked'));
   if (action === 'done') void act('done', visit, 'Marked as done');
   if (action === 'check-in') void act('check_in', { reservation: Number(id) }, 'Checked in');
   if (action === 'take-turn') void act('take_turn', { entry: b.line[0]?.id }, isMe(b.line[0]?.who) ? "You're in" : `${b.line[0]?.who} is in`);

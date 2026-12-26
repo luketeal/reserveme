@@ -9,6 +9,7 @@ A small web app for sharing bathrooms at home. See if one is free, get in line, 
 - **In use:** add time if you need it. Two minutes past your time you're signed out.
 - **Reservations:** 15 minutes to 1 hour, up to 7 days ahead. Check in within 2 minutes or the time is released. If the room is still in use, the 2 minutes start when it's free.
 - **Door:** Private, Knock first, or Come in, for each visit.
+- **Knock:** tap to knock on a bathroom in use. If the person inside has the app open they hear it and can answer "Come in" or "Just a minute".
 
 ## Set up
 
