@@ -81,6 +81,44 @@ create table if not exists app.knocks (
   unique (bathroom_id, person_id)
 );
 
+-- Phones that asked for alerts. The endpoint is a private address at the
+-- phone's push service (Apple, Google and so on).
+create table if not exists app.devices (
+  id bigint generated always as identity primary key,
+  person_id bigint not null references app.people on delete cascade,
+  endpoint text not null unique,
+  p256dh text not null,
+  auth text not null,
+  wants text[] not null,
+  tested_at timestamptz
+);
+create index if not exists devices_person on app.devices (person_id);
+
+-- Alerts on their way out. "event" stops the same thing being sent twice.
+create table if not exists app.alerts (
+  id bigint generated always as identity primary key,
+  device_id bigint not null references app.devices on delete cascade,
+  event text not null,
+  title text not null,
+  body text not null,
+  expires_at timestamptz not null,
+  claimed_at timestamptz,
+  done boolean not null default false,
+  tries int not null default 0,
+  unique (device_id, event)
+);
+
+-- One row, filled in by the "alerts" function the first time it runs.
+create table if not exists app.alert_config (
+  only_row boolean primary key default true check (only_row),
+  function_url text,
+  publishable_key text, -- lets the database's request through the function gateway
+  public_key text,      -- given to phones
+  private_key text,     -- signs alerts; never leaves the database and the function
+  token text not null default encode(sha256(uuid_send(gen_random_uuid()) || uuid_send(gen_random_uuid())), 'hex')
+);
+insert into app.alert_config default values on conflict do nothing;
+
 create table if not exists app.household_creations (
   at timestamptz not null,
   ip_hash text not null
@@ -92,6 +130,9 @@ alter table app.bathrooms enable row level security;
 alter table app.line enable row level security;
 alter table app.reservations enable row level security;
 alter table app.knocks enable row level security;
+alter table app.devices enable row level security;
+alter table app.alerts enable row level security;
+alter table app.alert_config enable row level security;
 alter table app.household_creations enable row level security;
 revoke all on all tables in schema app from public, anon, authenticated;
 revoke all on all sequences in schema app from public, anon, authenticated;
@@ -102,9 +143,14 @@ revoke all on all sequences in schema app from public, anon, authenticated;
 create or replace function app.clock() returns timestamptz
 language sql volatile set search_path = '' as $$ select clock_timestamp() $$;
 
--- How long someone has to check in, take their turn, or add time.
+-- How long someone has to check in, or to add time when theirs is up.
 create or replace function app.grace() returns interval
 language sql immutable set search_path = '' as $$ select interval '2 minutes' $$;
+
+-- How long someone has to go in when it is their turn. A reservation that
+-- starts sooner ends it early.
+create or replace function app.turn_grace() returns interval
+language sql immutable set search_path = '' as $$ select interval '3 minutes' $$;
 
 create or replace function app.ms(t timestamptz) returns bigint
 language sql immutable set search_path = '' as $$ select (extract(epoch from t) * 1000)::bigint $$;
@@ -177,7 +223,7 @@ create or replace function app.settle(p_bath bigint, t timestamptz) returns void
 language plpgsql set search_path = '' as $$
 declare
   b app.bathrooms; r app.reservations; h app.line;
-  up timestamptz; held timestamptz; g interval := app.grace();
+  up timestamptz; turn_ends timestamptz; held timestamptz; g interval := app.grace();
 begin
   loop
     select * into b from app.bathrooms where id = p_bath;
@@ -196,9 +242,10 @@ begin
                  else greatest(b.free_since, h.joined_at, b.settled_at) end;
       -- It is only their turn if they fit before the next reservation.
       if r.id is null or up + make_interval(mins => h.minutes) <= lower(r.during) then
-        if up + g <= t then
+        turn_ends := least(up + app.turn_grace(), lower(r.during));
+        if turn_ends <= t then
           delete from app.line where id = h.id;
-          update app.bathrooms set free_since = up + g, up_entry = null, up_at = null where id = p_bath;
+          update app.bathrooms set free_since = turn_ends, up_entry = null, up_at = null where id = p_bath;
           continue;
         end if;
         if b.up_entry is distinct from h.id then
@@ -242,6 +289,8 @@ create or replace function app.state(hid bigint, t timestamptz) returns jsonb
 language sql stable set search_path = '' as $$
   select jsonb_build_object(
     'now', app.ms(t),
+    'turnMinutes', extract(epoch from app.turn_grace()) / 60,
+    'alertKey', (select public_key from app.alert_config),
     'people', coalesce((select jsonb_agg(jsonb_build_object('id', p.id, 'name', p.name) order by p.id)
                           from app.people p where p.household_id = hid), '[]'),
     'bathrooms', coalesce((select jsonb_agg(jsonb_build_object(
@@ -266,6 +315,129 @@ language sql stable set search_path = '' as $$
       join app.people p on p.id = r.person_id
      where b.household_id = hid and upper(r.during) > t - interval '1 day'), '[]'))
 $$;
+
+-- ---------------------------------------------------------------- alerts
+
+create or replace function app.queue_alert(p_person bigint, p_kind text, p_event text, p_title text, p_body text,
+                                           p_expires timestamptz) returns void
+language sql set search_path = '' as $$
+  insert into app.alerts (device_id, event, title, body, expires_at)
+  select id, p_event, p_title, p_body, p_expires from app.devices
+   where person_id = p_person and p_kind = any (wants)
+  on conflict (device_id, event) do nothing
+$$;
+
+-- Queues whatever one bathroom calls for right now. Call app.settle first.
+create or replace function app.queue_due(p_bath bigint, t timestamptz) returns void
+language plpgsql set search_path = '' as $$
+declare b app.bathrooms; r app.reservations; next_start timestamptz; ready timestamptz; who bigint;
+begin
+  select * into b from app.bathrooms where id = p_bath;
+
+  if b.visit_id is not null and b.visit_until <= t then
+    perform app.queue_alert(b.visit_person, 'time_up', 'time:' || b.visit_id || ':' || app.ms(b.visit_until),
+      'Time''s up in ' || b.name, 'Add time in the next 2 minutes or you''ll be signed out.', b.visit_until + app.grace());
+  end if;
+
+  select * into r from app.reservations where bathroom_id = p_bath and status = 'waiting' order by lower(during) limit 1;
+  if b.up_entry is not null then
+    select person_id into who from app.line where id = b.up_entry;
+    next_start := least(b.up_at + app.turn_grace(), lower(r.during));
+    perform app.queue_alert(who, 'turn', 'turn:' || b.up_entry || ':' || app.ms(b.up_at),
+      'It''s your turn', b.name || ' is free. Go in within ' ||
+        case when next_start - t > interval '2 minutes' then '3 minutes' else 'a couple of minutes' end || ' to keep your place.', next_start);
+  end if;
+
+  if r.id is not null then
+    ready := greatest(lower(r.during), b.free_since);
+    if lower(r.during) > t and lower(r.during) <= t + interval '5 minutes' then
+      perform app.queue_alert(r.person_id, 'reservation', 'soon:' || r.id || ':' || app.ms(lower(r.during)),
+        'Your reservation is coming up', b.name || ' is yours in ' ||
+          case ceil(extract(epoch from lower(r.during) - t) / 60) when 1 then '1 minute.'
+          else ceil(extract(epoch from lower(r.during) - t) / 60) || ' minutes.' end, lower(r.during));
+    elsif b.visit_id is null and ready <= t then
+      perform app.queue_alert(r.person_id, 'reservation', 'ready:' || r.id || ':' || app.ms(ready),
+        b.name || ' is ready for you', 'Check in within 2 minutes or your reservation is released.', ready + app.grace());
+    end if;
+  end if;
+end $$;
+
+-- Asks the "alerts" function to send what is waiting. The request leaves
+-- after this transaction commits. Problems here never block the app.
+create or replace function app.wake_sender(t timestamptz) returns void
+language plpgsql set search_path = '' as $$
+declare c app.alert_config;
+begin
+  if not exists (select 1 from app.alerts where not done and expires_at > t
+                  and (claimed_at is null or claimed_at < t - interval '30 seconds')) then return; end if;
+  select * into c from app.alert_config;
+  if c.function_url is null or to_regprocedure('net.http_post(text,jsonb,jsonb,jsonb,integer)') is null then return; end if;
+  execute 'select net.http_post(url := $1, body := ''{}''::jsonb, params := ''{}''::jsonb, headers := $2, timeout_milliseconds := 10000)'
+    using c.function_url, jsonb_build_object('Content-Type', 'application/json', 'apikey', c.publishable_key, 'x-alert-token', c.token);
+exception when others then
+  raise warning 'alerts not sent: %', sqlerrm;
+end $$;
+
+-- Runs every 10 seconds, for things that happen when nobody has the app open.
+create or replace function app.alert_tick() returns void
+language plpgsql set search_path = '' as $$
+declare t timestamptz; hid bigint; bid bigint;
+begin
+  if not exists (select 1 from app.devices) then return; end if;
+  for hid in select distinct p.household_id from app.devices d join app.people p on p.id = d.person_id loop
+    -- Skip a household that is mid-change; the next run catches it.
+    continue when not pg_try_advisory_xact_lock(hid);
+    t := app.clock();
+    for bid in select id from app.bathrooms where household_id = hid loop
+      perform app.settle(bid, t);
+      perform app.queue_due(bid, t);
+    end loop;
+  end loop;
+  t := app.clock();
+  delete from app.alerts where expires_at < t - interval '1 day';
+  perform app.wake_sender(t);
+end $$;
+
+-- The three functions below are only for the "alerts" function, which signs
+-- in with the project's secret key.
+create or replace function app.alerts_setup(p_url text, p_publishable text, p_public text, p_private text) returns boolean
+language plpgsql security definer set search_path = '' as $$
+begin
+  -- Keep the first key pair: phones are tied to it.
+  update app.alert_config set function_url = p_url, publishable_key = p_publishable,
+    private_key = case when public_key is null then p_private else private_key end,
+    public_key = coalesce(public_key, p_public);
+  return true;
+end $$;
+
+create or replace function app.alerts_claim(p_token text) returns jsonb
+language plpgsql security definer set search_path = '' as $$
+declare t timestamptz := app.clock(); c app.alert_config; list jsonb;
+begin
+  select * into c from app.alert_config;
+  if p_token is distinct from c.token then raise exception 'bad_token'; end if;
+  with picked as (
+    select id from app.alerts where not done and expires_at > t and tries < 3
+       and (claimed_at is null or claimed_at < t - interval '30 seconds')
+     order by id limit 50 for update skip locked
+  ), claimed as (
+    update app.alerts a set claimed_at = t, tries = tries + 1 from picked where a.id = picked.id returning a.*
+  )
+  select jsonb_agg(jsonb_build_object('id', a.id, 'device', d.id, 'endpoint', d.endpoint, 'p256dh', d.p256dh, 'auth', d.auth,
+           'title', a.title, 'body', a.body, 'event', a.event,
+           'ttl', greatest(1, ceil(extract(epoch from a.expires_at - t)))) order by a.id)
+    into list from claimed a join app.devices d on d.id = a.device_id;
+  return jsonb_build_object('publicKey', c.public_key, 'privateKey', c.private_key, 'alerts', coalesce(list, '[]'));
+end $$;
+
+create or replace function app.alerts_report(p_token text, p_sent bigint[], p_gone bigint[], p_retry bigint[]) returns void
+language plpgsql security definer set search_path = '' as $$
+begin
+  if p_token is distinct from (select token from app.alert_config) then raise exception 'bad_token'; end if;
+  update app.alerts set done = true where id = any (p_sent);
+  update app.alerts set claimed_at = null where id = any (p_retry);
+  delete from app.devices where id = any (p_gone); -- the phone turned alerts off or removed the app
+end $$;
 
 -- ------------------------------------------------- what the browser calls
 
@@ -312,7 +484,7 @@ declare
   t timestamptz := app.clock();
   a jsonb := coalesce(p_args, '{}');
   b app.bathrooms; r app.reservations; l app.line;
-  bid bigint; pid bigint; new_id bigint; mins int; s timestamptz; st text; v_door text;
+  bid bigint; pid bigint; new_id bigint; mins int; s timestamptz; st text; v_door text; v_wants text[];
 begin
   -- Catch up on timeouts before changing anything.
   for bid in select id from app.bathrooms where household_id = hid loop
@@ -340,7 +512,7 @@ begin
   mins := (a ->> 'minutes')::int;
   v_door := coalesce(a ->> 'door', 'private');
   if v_door not in ('private', 'knock', 'open') then raise exception 'bad_request'; end if;
-  if p_action not in ('add_person', 'remove_person', 'add_bathroom') and bid is null then
+  if p_action not in ('add_person', 'remove_person', 'add_bathroom', 'save_device', 'remove_device', 'test_alert') and bid is null then
     raise exception 'bad_request';
   end if;
   -- These change a visit, so it must still be the one the person saw.
@@ -393,6 +565,8 @@ begin
     end if;
     insert into app.knocks (bathroom_id, person_id, knocked_at) values (bid, pid, t)
       on conflict (bathroom_id, person_id) do update set knocked_at = t, reply = null, replied_at = null;
+    perform app.queue_alert(b.visit_person, 'knock', 'knock:' || pid || ':' || app.ms(t),
+      (select name from app.people where id = pid) || ' is knocking', 'On ' || b.name || '. Tap to answer.', t + app.grace());
   when 'answer_knock' then
     if coalesce(a ->> 'reply', '') not in ('come_in', 'wait') then raise exception 'bad_request'; end if;
     update app.knocks set reply = a ->> 'reply', replied_at = t where id = (a ->> 'knock')::bigint and bathroom_id = bid;
@@ -434,6 +608,32 @@ begin
       perform app.end_visit(bid, t);
     end loop;
     delete from app.people where id = pid; -- also their reservations and places in line
+  when 'save_device' then
+    pid := app.person(hid, a ->> 'person');
+    select array_agg(distinct w) into v_wants from jsonb_array_elements_text(a -> 'wants') w
+     where w in ('turn', 'knock', 'reservation', 'time_up');
+    -- Only real push services, so this can't be used to make requests elsewhere.
+    if v_wants is null or char_length(a ->> 'endpoint') > 1000
+       or coalesce(a ->> 'endpoint', '') !~ '^https://(fcm\.googleapis\.com|jmt17\.google\.com|([a-z0-9-]+\.)+push\.apple\.com|([a-z0-9-]+\.)+push\.services\.mozilla\.com|([a-z0-9-]+\.)+notify\.windows\.com)/'
+       or coalesce(a ->> 'p256dh', '') !~ '^[A-Za-z0-9_-]{87}$' or coalesce(a ->> 'auth', '') !~ '^[A-Za-z0-9_-]{22}$' then
+      raise exception 'bad_request';
+    end if;
+    if (select count(*) from app.devices x join app.people y on y.id = x.person_id
+         where y.household_id = hid and x.endpoint <> a ->> 'endpoint') >= 60 then raise exception 'too_many'; end if;
+    insert into app.devices (person_id, endpoint, p256dh, auth, wants)
+      values (pid, a ->> 'endpoint', a ->> 'p256dh', a ->> 'auth', v_wants)
+      on conflict (endpoint) do update set person_id = excluded.person_id, p256dh = excluded.p256dh,
+        auth = excluded.auth, wants = excluded.wants;
+  when 'remove_device' then
+    delete from app.devices x using app.people y
+     where y.id = x.person_id and y.household_id = hid and x.endpoint = a ->> 'endpoint';
+  when 'test_alert' then
+    update app.devices x set tested_at = t from app.people y
+     where y.id = x.person_id and y.household_id = hid and x.endpoint = a ->> 'endpoint'
+       and (x.tested_at is null or x.tested_at < t - interval '10 seconds') returning x.id into pid;
+    if pid is null then raise exception 'just_tested'; end if;
+    insert into app.alerts (device_id, event, title, body, expires_at)
+      values (pid, 'test:' || app.ms(t), 'Alerts are on', 'This is what an alert looks like.', t + interval '5 minutes');
   when 'add_bathroom' then
     if (select count(*) from app.bathrooms where household_id = hid) >= 10 then raise exception 'too_many'; end if;
     insert into app.bathrooms (household_id, name, free_since, settled_at)
@@ -448,7 +648,9 @@ begin
 
   for bid in select id from app.bathrooms where household_id = hid loop
     perform app.settle(bid, t);
+    perform app.queue_due(bid, t);
   end loop;
+  perform app.wake_sender(t);
   return jsonb_build_object('id', new_id, 'state', app.state(hid, t));
 end $$;
 
@@ -461,15 +663,45 @@ language sql volatile security invoker set search_path = '' as $$ select app.hou
 create or replace function public.household_action(p_key text, p_action text, p_args jsonb) returns jsonb
 language sql volatile security invoker set search_path = '' as $$ select app.household_action(p_key, p_action, p_args) $$;
 
+create or replace function public.alerts_setup(p_url text, p_publishable text, p_public text, p_private text) returns boolean
+language sql volatile security invoker set search_path = '' as $$ select app.alerts_setup(p_url, p_publishable, p_public, p_private) $$;
+create or replace function public.alerts_claim(p_token text) returns jsonb
+language sql volatile security invoker set search_path = '' as $$ select app.alerts_claim(p_token) $$;
+create or replace function public.alerts_report(p_token text, p_sent bigint[], p_gone bigint[], p_retry bigint[]) returns void
+language sql volatile security invoker set search_path = '' as $$ select app.alerts_report(p_token, p_sent, p_gone, p_retry) $$;
+
 -- Postgres lets every role call new functions, so take that away and give
 -- back only what the browser needs.
 revoke all on all functions in schema app from public, anon, authenticated;
 revoke all on function public.create_household(text), public.household_state(text),
-  public.household_action(text, text, jsonb) from public, anon, authenticated;
+  public.household_action(text, text, jsonb), public.alerts_setup(text, text, text, text), public.alerts_claim(text),
+  public.alerts_report(text, bigint[], bigint[], bigint[]) from public, anon, authenticated;
 grant usage on schema app to anon;
 grant execute on function app.create_household(text), app.household_state(text),
   app.household_action(text, text, jsonb) to anon;
 grant execute on function public.create_household(text), public.household_state(text),
   public.household_action(text, text, jsonb) to anon;
+grant usage on schema app to service_role;
+grant execute on function app.alerts_setup(text, text, text, text), app.alerts_claim(text),
+  app.alerts_report(text, bigint[], bigint[], bigint[]) to service_role;
+grant execute on function public.alerts_setup(text, text, text, text), public.alerts_claim(text),
+  public.alerts_report(text, bigint[], bigint[], bigint[]) to service_role;
+
+-- Turn on the timer and outgoing requests that alerts need. Both come with
+-- Supabase; elsewhere (such as in tests) this part is skipped.
+do $$
+begin
+  if exists (select 1 from pg_available_extensions where name = 'pg_net') then
+    create extension if not exists pg_net with schema extensions;
+  end if;
+  if exists (select 1 from pg_available_extensions where name = 'pg_cron') then
+    create extension if not exists pg_cron;
+    perform cron.schedule('reserveme-alerts', '10 seconds', 'select app.alert_tick()');
+    -- The timer logs every run; keep only the last day of ours.
+    perform cron.schedule('reserveme-tidy', '23 4 * * *',
+      $tidy$delete from cron.job_run_details where end_time < now() - interval '1 day'
+        and jobid in (select jobid from cron.job where jobname like 'reserveme-%')$tidy$);
+  end if;
+end $$;
 
 commit;

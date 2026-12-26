@@ -1,6 +1,6 @@
 // Wait estimates. The database decides what actually happens; these only
 // predict it for display.
-import type { Bathroom, Reservation } from './api';
+import type { Bathroom, Reservation, State } from './api';
 
 export const MIN = 60_000;
 export const GRACE = 2 * MIN;
@@ -34,9 +34,10 @@ export function newcomer(b: Bathroom, all: Reservation[], now: number, minutes: 
 }
 
 /** Deadline for the current countdown: check-in, turn, or sign-out. */
-export function deadline(b: Bathroom, all: Reservation[]): number {
+export function deadline(b: Bathroom, { reservations: all, turnMinutes = 2 }: State): number {
   if (b.visit) return b.visit.until + GRACE;
   if (b.status === 'held') return Math.max(waiting(b, all)[0]!.start, b.freeSince) + GRACE;
-  if (b.status === 'turn') return b.upAt! + GRACE;
+  // A reservation that starts sooner ends the turn early.
+  if (b.status === 'turn') return Math.min(b.upAt! + turnMinutes * MIN, waiting(b, all)[0]?.start ?? Infinity);
   return Infinity;
 }

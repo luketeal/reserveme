@@ -3,9 +3,13 @@
 // POST /__pass?minutes=5 moves the database clock forward.
 import { createServer } from 'vite';
 import { openDb } from './db.mjs';
+import { newKeys } from '../supabase/functions/alerts/index.ts';
 
 const params = { create_household: ['p_bathroom'], household_state: ['p_key'], household_action: ['p_key', 'p_action', 'p_args'] };
 const { db, asAnon } = await openDb({ fakeClock: false });
+// Shows "Alert me". Nothing is sent from here, because there is no push function running.
+const keys = await newKeys();
+await db.query('select app.alerts_setup(null, null, $1, $2)', [keys.publicKey, keys.privateKey]);
 let ahead = 0, queue = Promise.resolve();
 const oneAtATime = (run) => (queue = queue.then(run, run));
 
