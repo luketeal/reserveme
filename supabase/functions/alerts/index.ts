@@ -16,7 +16,7 @@ interface Alert {
   id: number; device: number; endpoint: string; p256dh: string; auth: string;
   title: string; body: string; event: string; ttl: number;
 }
-type Bytes = Uint8Array<ArrayBuffer>;
+type Bytes = ReturnType<typeof Uint8Array.from>;
 
 const utf8 = (s: string) => new TextEncoder().encode(s) as Bytes;
 const join = (...parts: Uint8Array[]): Bytes => {
