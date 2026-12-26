@@ -23,7 +23,8 @@ A small web app for sharing bathrooms at home. See if one is free, get in line, 
 
 1. Run the latest `supabase/setup.sql`.
 2. In Supabase, open **Edge Functions**, deploy a new function via the editor, name it exactly `alerts`, and replace its code with [`supabase/functions/alerts/index.ts`](supabase/functions/alerts/index.ts).
-3. Use **Test > Send Request** once. It should answer "Alerts are ready."
+3. In the function's settings, turn off **Verify JWT with legacy secret** and save. The function checks its own private token instead.
+4. Use **Test > Send Request** once. It should answer "Alerts are ready."
 
 There are no keys to copy. The function makes a signing key pair the first time and the database keeps it. An **Alert me** button then appears in the app.
 
