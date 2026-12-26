@@ -23,6 +23,7 @@ create table if not exists app.households (
   key_hash bytea not null unique,
   created_at timestamptz not null default now()
 );
+alter table app.households add column if not exists name text; -- optional
 
 create table if not exists app.people (
   id bigint generated always as identity primary key,
@@ -283,6 +284,7 @@ create or replace function app.state(hid bigint, t timestamptz) returns jsonb
 language sql stable set search_path = '' as $$
   select jsonb_build_object(
     'now', app.ms(t),
+    'name', (select name from app.households where id = hid),
     'alertKey', (select public_key from app.alert_config),
     'people', coalesce((select jsonb_agg(jsonb_build_object('id', p.id, 'name', p.name) order by p.id)
                           from app.people p where p.household_id = hid), '[]'),
@@ -504,7 +506,7 @@ begin
   mins := (a ->> 'minutes')::int;
   v_door := coalesce(a ->> 'door', 'private');
   if v_door not in ('private', 'knock', 'open') then raise exception 'bad_request'; end if;
-  if p_action not in ('add_person', 'remove_person', 'add_bathroom', 'save_device', 'remove_device', 'test_alert') and bid is null then
+  if p_action not in ('rename_household', 'add_person', 'remove_person', 'add_bathroom', 'save_device', 'remove_device', 'test_alert') and bid is null then
     raise exception 'bad_request';
   end if;
   -- These change a visit, so it must still be the one the person saw.
@@ -626,6 +628,8 @@ begin
     if pid is null then raise exception 'just_tested'; end if;
     insert into app.alerts (device_id, event, title, body, expires_at)
       values (pid, 'test:' || app.ms(t), 'Alerts are on', 'This is what an alert looks like.', t + interval '5 minutes');
+  when 'rename_household' then -- a blank name removes it
+    update app.households set name = case when btrim(coalesce(a ->> 'name', '')) <> '' then app.clean_name(a ->> 'name') end where id = hid;
   when 'add_bathroom' then
     if (select count(*) from app.bathrooms where household_id = hid) >= 10 then raise exception 'too_many'; end if;
     insert into app.bathrooms (household_id, name, free_since, settled_at)

@@ -17,6 +17,7 @@ label{display:block;font-weight:500;margin-bottom:5px}
 .key{font-size:23px;font-weight:600;letter-spacing:.04em;background:var(--wall);border-radius:10px;padding:12px;text-align:center;overflow-wrap:anywhere}
 .hero{background:var(--wall);padding:14px 16px 22px;display:flex;flex-direction:column;gap:14px}
 .top{display:flex;justify-content:space-between;gap:8px}.top button{background:var(--bg);font-weight:500;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+#open-alerts,#open-names{flex:none}#open-names{max-width:calc(100% - 196px)}#open-house{min-width:84px}
 .tabs{display:flex;gap:8px;overflow-x:auto}.tabs button{flex:1 0 120px;border:1.5px solid var(--soft);line-height:1.2;padding:6px 10px;font-weight:500}.tabs small{display:block;font-size:13px;font-weight:400}.tabs [aria-pressed=true]{background:var(--ink);color:var(--bg);border-color:var(--ink)}
 .lock{width:min(66%,250px);align-self:center}.bolt,.turn{transition:transform .35s}.turn{transform-origin:252px 70px}
 .busy .bolt{transform:translateX(-128px)}.busy .turn{transform:rotate(90deg)}

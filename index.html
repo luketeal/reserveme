@@ -21,6 +21,7 @@
   <div><h1>Share the bathroom without the wait</h1><p class="lead">Get in line when you need to go. Reserve a time when you need longer.</p></div>
   <div class="two">
     <form class="card" id="create"><h2>Create a household</h2><p class="sub">You'll get a link to share with everyone you live with.</p>
+      <div><label for="first-name">Household name (optional)</label><input id="first-name" maxlength="24" placeholder="Our place" autocomplete="off"></div>
       <div><label for="first-bath">Name your first bathroom</label><input id="first-bath" maxlength="24" placeholder="Upstairs" autocomplete="off"></div>
       <p class="bad" id="create-error" role="alert" hidden></p><button class="main">Create household</button></form>
     <form class="card" id="login"><h2>Log in to a household</h2><p class="sub">Open the link someone at home shared, or enter the key here.</p>
@@ -56,7 +57,8 @@
   <div><label for="new-name">Your name</label><input id="new-name" maxlength="24" autocomplete="off"></div>
   <div class="row"><button class="main">Continue</button><button type="button" class="quiet" data-close>Close</button></div>
 </form></dialog>
-<dialog id="house" aria-labelledby="house-title"><div class="stack"><h2 id="house-title">Your household</h2>
+<dialog id="house" aria-labelledby="house-title"><div class="stack"><h2 id="house-title"></h2>
+  <div id="house-naming"><label for="house-name">Household name</label><input id="house-name" maxlength="24" placeholder="Add a name" autocomplete="off"></div>
   <p>Share the link to let someone in. Anyone with the link or key can use and change everything here. Save one somewhere safe, because they can't be recovered.</p>
   <div class="key" id="house-key"></div><div class="row"><button class="main" id="copy-link">Copy link</button><button class="quiet" id="copy-key">Copy key</button></div>
   <h2 class="small">Bathrooms</h2><div id="bath-list" class="stack"></div>
