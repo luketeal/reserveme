@@ -1,9 +1,13 @@
 export type Door = 'private' | 'knock' | 'open';
 export interface Entry { id: number; who: string; minutes: number }
+export type Reply = 'come_in' | 'wait';
+export interface Knock { id: number; who: string; at: number; reply: Reply | null }
 export interface Bathroom {
   id: number; name: string; status: 'use' | 'held' | 'turn' | 'free'; freeSince: number;
   visit: { id: number; who: string; until: number; door: Door } | null;
   upAt: number | null; line: Entry[];
+  /** Missing until the database has been updated with the latest setup.sql. */
+  knocks?: Knock[];
 }
 export interface Reservation {
   id: number; bathroom: number; who: string; start: number; end: number;
@@ -45,6 +49,7 @@ const messages: Record<string, string> = {
   no_household: 'No household has that key. Check it and try again.',
   changed: 'Someone just changed this. Here is the latest.',
   already: "You're already in there or in line.",
+  just_knocked: 'You just knocked. Give them a few seconds.',
   overlap: 'Someone else has part of that time. Pick another.',
   bad_time: 'That time has passed or is too far ahead. Pick another.',
   bad_name: 'Names need 1 to 24 characters.',

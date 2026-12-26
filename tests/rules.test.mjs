@@ -293,3 +293,29 @@ test('running the setup again keeps data', async () => {
   await d.pass(0);
   assert.equal((await look()).res.length, 1);
 });
+
+test('knocking, answering, and clearing knocks when the visit ends', async () => {
+  let v = await act('need', { person: 'Ana', minutes: 5 });
+  const visit = v.b.visit.id;
+  v = await act('knock', { visit, person: 'Ben' });
+  assert.equal(v.b.knocks[0].who, 'Ben');
+  assert.equal(v.b.knocks[0].reply, null);
+  await assert.rejects(act('knock', { visit, person: 'Ben' }), /just_knocked/);
+  await assert.rejects(act('knock', { visit, person: 'Ana' }), /already/);
+  await assert.rejects(act('answer_knock', { visit, knock: v.b.knocks[0].id, reply: 'no' }), /bad_request/);
+  v = await act('answer_knock', { visit, knock: v.b.knocks[0].id, reply: 'wait' });
+  assert.equal(v.b.knocks[0].reply, 'wait');
+  await d.pass(1);
+  v = await act('knock', { visit, person: 'Ben' });
+  assert.equal(v.b.knocks.length, 1);
+  assert.equal(v.b.knocks[0].reply, null);
+  await d.pass(2.1);
+  assert.equal((await look()).b.knocks.length, 0);
+  v = await act('knock', { visit, person: 'Cy' });
+  const old = v.b.knocks[0].id;
+  await act('done', { visit });
+  await assert.rejects(act('knock', { visit, person: 'Ben' }), /changed/);
+  v = await act('need', { person: 'Dee', minutes: 5 });
+  assert.equal(v.b.knocks.length, 0);
+  await assert.rejects(act('answer_knock', { visit: v.b.visit.id, knock: old, reply: 'wait' }), /changed/);
+});
