@@ -321,3 +321,10 @@ test('knocking, answering, and clearing knocks when the visit ends', async () =>
   assert.equal(v.b.knocks.length, 0);
   await assert.rejects(act('answer_knock', { visit: v.b.visit.id, knock: old, reply: 'wait' }), /changed/);
 });
+
+test('every update and delete has a WHERE, because Supabase refuses ones that do not', () => {
+  const sql = setupSql.replace(/--[^\n]*/g, '');
+  const found = sql.match(/\b(update\s+app\.\w+[^;]*?\sset\s|delete\s+from\s)[^;]*;/g);
+  assert.ok(found.length > 10);
+  assert.deepEqual(found.filter((s) => !/\bwhere\b/.test(s)), []);
+});

@@ -397,7 +397,8 @@ begin
   -- Keep the first key pair: phones are tied to it.
   update app.alert_config set function_url = p_url, publishable_key = p_publishable,
     private_key = case when public_key is null then p_private else private_key end,
-    public_key = coalesce(public_key, p_public);
+    public_key = coalesce(public_key, p_public)
+    where only_row;
   return true;
 end $$;
 
