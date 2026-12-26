@@ -276,6 +276,8 @@ test('the web role can reach nothing except the three functions', async () => {
       'app.create_household(text)', 'app.household_action(text,text,jsonb)', 'app.household_state(text)',
       'create_household(text)', 'household_action(text,text,jsonb)', 'household_state(text)']);
   }
+  for (const f of ['alerts_setup(null,null,null,null)', "alerts_claim('x')", "alerts_report('x','{}','{}','{}')"])
+    await assert.rejects(d.asAnon(`select public.${f}`), /permission denied/);
   await assert.rejects(d.asAnon('select * from app.reservations'), /permission denied/);
   await assert.rejects(d.asAnon('select app.end_visit(1, now())'), /permission denied/);
   const noRls = (await d.db.query(`select relname from pg_class where relnamespace = 'app'::regnamespace and relkind = 'r' and not relrowsecurity`)).rows;
@@ -318,4 +320,11 @@ test('knocking, answering, and clearing knocks when the visit ends', async () =>
   v = await act('need', { person: 'Dee', minutes: 5 });
   assert.equal(v.b.knocks.length, 0);
   await assert.rejects(act('answer_knock', { visit: v.b.visit.id, knock: old, reply: 'wait' }), /changed/);
+});
+
+test('every update and delete has a WHERE, because Supabase refuses ones that do not', () => {
+  const sql = setupSql.replace(/--[^\n]*/g, '');
+  const found = sql.match(/\b(update\s+app\.\w+[^;]*?\sset\s|delete\s+from\s)[^;]*;/g);
+  assert.ok(found.length > 10);
+  assert.deepEqual(found.filter((s) => !/\bwhere\b/.test(s)), []);
 });

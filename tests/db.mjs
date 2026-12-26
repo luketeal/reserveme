@@ -9,7 +9,7 @@ export async function openDb({ fakeClock = true } = {}) {
   const db = await PGlite.create({ extensions: { btree_gist } });
   // Supabase projects may grant web roles everything by default; start from that worst case.
   await db.exec(`
-    create role anon nologin; create role authenticated nologin;
+    create role anon nologin; create role authenticated nologin; create role service_role nologin;
     grant usage on schema public to anon, authenticated;
     alter default privileges in schema public grant all on tables to anon, authenticated;
     alter default privileges in schema public grant execute on functions to anon, authenticated;`);
@@ -25,6 +25,10 @@ export async function openDb({ fakeClock = true } = {}) {
   };
   return {
     db, asAnon,
+    asService: async (sql, params) => {
+      await db.exec('set role service_role');
+      try { return (await db.query(sql, params)).rows; } finally { await db.exec('reset role'); }
+    },
     now: () => now,
     async pass(minutes) { now += minutes * 60000; await setClock(); },
     async nextDay() { now = Math.floor(now / 864e5) * 864e5 + 2 * 864e5 + 7 * 36e5; await setClock(); },

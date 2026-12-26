@@ -1,6 +1,7 @@
 import '@fontsource-variable/outfit';
 import './style.css';
 import { ApiError, createHousehold, explain, householdAction, householdState } from './api';
+import * as alerts from './alerts';
 import type { Bathroom, Door, Reply, Reservation, State } from './api';
 import { playKnock } from './knock';
 import { GRACE, MIN, deadline, lineTimes, newcomer, waiting } from './plan';
@@ -30,6 +31,8 @@ const saved = {
 };
 let key = saved.get('key');
 let me = saved.get('me');
+/** Alerts turned on for this phone; none means off. */
+let wants = saved.get('alerts').split(' ').filter(Boolean) as alerts.Kind[];
 let bathId = Number(saved.get('bath'));
 let day = 0;
 let state: State | null = null;
@@ -171,6 +174,8 @@ function draw() {
   const mine = isMe(who), left = visit ? visit.until - t : 0, limit = countdown(deadline(b, all) - t);
 
   text('open-names', me ? `I'm ${me}` : 'Who are you?');
+  $('open-alerts').hidden = !state.alertKey;
+  text('open-alerts', wants.length ? 'Alerts on' : 'Alert me');
   $('tabs').hidden = state.bathrooms.length < 2;
   html('tabs', state.bathrooms.map((x) => {
     const label = x.visit ? DOORS[x.visit.door].lock : { held: 'Held', turn: 'Next person up', free: 'Vacant', use: 'In use' }[x.status];
@@ -251,7 +256,7 @@ function showSchedule(minute?: number) {
 // ---------------------------------------------------------------- getting in
 
 function enter(newKey: string, next: State, request: number) {
-  if (newKey !== key) { me = ''; saved.set('me', ''); } // names belong to a household
+  if (newKey !== key) { stopAlerts(); me = ''; saved.set('me', ''); } // names and alerts belong to a household
   key = newKey;
   saved.set('key', key);
   showKeyInUrl();
@@ -260,10 +265,12 @@ function enter(newKey: string, next: State, request: number) {
   bathId = next.bathrooms[0]!.id;
   day = 0;
   accept(next, request);
+  syncAlerts();
   showSchedule();
   scrollTo(0, 0);
 }
 function leave() {
+  stopAlerts();
   key = me = '';
   state = null;
   shown = ++requests;
@@ -335,6 +342,7 @@ function be(name: string) {
   saved.set('me', me);
   dialog('names').close();
   draw();
+  syncAlerts();
   const then = afterName;
   afterName = null;
   // Save a new name straight away. An action that was waiting for it saves it too.
@@ -349,7 +357,7 @@ $('name-list').onclick = (e) => {
     const { name } = state!.people[Number(remove)]!;
     ask(`Remove ${name}?`, 'This also cancels their reservations and takes them out of line.', 'Remove', async () => {
       if (!await act('remove_person', { person: name }, `${name} removed`)) return;
-      if (isMe(name)) { me = ''; saved.set('me', ''); draw(); }
+      if (isMe(name)) { stopAlerts(); me = ''; saved.set('me', ''); draw(); }
       drawNames();
     });
   }
@@ -361,6 +369,64 @@ function ask(question: string, detail: string, yes: string, run: () => void) {
   $('confirm-yes').onclick = () => { dialog('confirm').close(); run(); };
   dialog('confirm').showModal();
 }
+
+// ------------------------------------------------------------------- alerts
+
+function setWants(kinds: alerts.Kind[]) { wants = kinds; saved.set('alerts', kinds.join(' ')); if (state) draw(); }
+/** Turns alerts off for this phone, for when the household or person goes away. */
+function stopAlerts() {
+  if (!wants.length) return;
+  setWants([]);
+  void alerts.turnOff(key).catch(() => {});
+}
+/** Keeps the saved phone up to date with who is using it. */
+function syncAlerts() {
+  if (!wants.length || !me || !state?.alertKey) return;
+  // If they were switched off in the phone's settings, say so by showing "Alert me" again.
+  alerts.sync(key, me, wants, state.alertKey).then((on) => { if (!on) setWants([]); }, () => {});
+}
+const kindBoxes = () => [...$('alert-kinds').querySelectorAll('input')];
+function openAlerts() {
+  const can = alerts.support(), on = wants.length > 0;
+  $('alerts-title').textContent = can === 'install' ? 'Get alerts on your iPhone or iPad' : on ? 'Alerts are on' : 'Alert me';
+  $('alerts-intro').textContent = `Alerts reach this phone even when it's locked. They're for ${me}.`;
+  $('alerts-key').textContent = key;
+  $('alerts-blocked').textContent = can === 'blocked'
+    ? `Alerts are blocked on this phone. ${alerts.isApple ? 'Open Settings, then Notifications, then Reserveme, and allow them.' : "Open your browser's settings for this site and allow notifications."} Then come back here.`
+    : alerts.isApple ? "This version can't show alerts. Update your iPhone or iPad, then try again." : "This browser can't show alerts. Try Chrome, Edge or Firefox.";
+  $('alerts-ready').hidden = can !== 'ready';
+  $('alerts-install').hidden = can !== 'install';
+  $('alerts-blocked').hidden = can === 'ready' || can === 'install';
+  $('alerts-on').hidden = can !== 'ready';
+  $('alerts-on').textContent = on ? 'Save' : 'Turn on alerts';
+  $('alerts-test').hidden = $('alerts-off').hidden = !on || can !== 'ready';
+  $('alerts-error').hidden = true;
+  if (on) for (const box of kindBoxes()) box.checked = wants.includes(box.value as alerts.Kind);
+  if (!dialog('alerts').open) dialog('alerts').showModal();
+}
+async function alertStep(button: string, run: () => Promise<void>) {
+  const b = $<HTMLButtonElement>(button);
+  b.disabled = true;
+  $('alerts-error').hidden = true;
+  try { await run(); } catch (e) { fail('alerts-error', e); } finally { b.disabled = false; }
+}
+$('open-alerts').onclick = () => alerts.support() === 'ready' ? withName(openAlerts) : openAlerts();
+$('alerts-on').onclick = () => alertStep('alerts-on', async () => {
+  const kinds = kindBoxes().filter((b) => b.checked).map((b) => b.value as alerts.Kind);
+  if (!kinds.length) { $('alerts-error').textContent = 'Pick at least one.'; $('alerts-error').hidden = false; return; }
+  const was = wants.length;
+  if (!await alerts.turnOn(key, me, kinds, state!.alertKey!)) {
+    if (alerts.support() === 'blocked') return openAlerts();
+    $('alerts-error').textContent = 'Alerts need your permission. Tap again and choose Allow.';
+    $('alerts-error').hidden = false;
+    return;
+  }
+  setWants(kinds);
+  if (was) dialog('alerts').close(); else openAlerts();
+  say(was ? 'Alerts saved' : 'Alerts are on. Send a test to check');
+});
+$('alerts-test').onclick = () => alertStep('alerts-test', async () => { await alerts.sendTest(key); say('Test sent. It should arrive in a few seconds'); });
+$('alerts-off').onclick = () => { stopAlerts(); dialog('alerts').close(); say('Alerts are off for this phone'); };
 
 // ---------------------------------------------------------------- household
 
@@ -521,5 +587,5 @@ if (linked && linked !== key) void openLink(linked);
 else {
   showKeyInUrl();
   draw();
-  void refresh().then(() => { if (state) showSchedule(); });
+  void refresh().then(() => { if (state) { showSchedule(); syncAlerts(); } });
 }

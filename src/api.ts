@@ -13,7 +13,11 @@ export interface Reservation {
   id: number; bathroom: number; who: string; start: number; end: number;
   door: Door; status: 'waiting' | 'in' | 'done' | 'lost';
 }
-export interface State { now: number; people: { id: number; name: string }[]; bathrooms: Bathroom[]; reservations: Reservation[] }
+export interface State {
+  now: number;
+  /** Set once the alerts function is running. */
+  alertKey?: string | null;
+  people: { id: number; name: string }[]; bathrooms: Bathroom[]; reservations: Reservation[] }
 
 const url = import.meta.env.VITE_SUPABASE_URL?.trim().replace(/\/+$/, '');
 const publishableKey = import.meta.env.VITE_SUPABASE_PUBLISHABLE_KEY?.trim();
@@ -50,6 +54,7 @@ const messages: Record<string, string> = {
   changed: 'Someone just changed this. Here is the latest.',
   already: "You're already in there or in line.",
   just_knocked: 'You just knocked. Give them a few seconds.',
+  just_tested: 'Give it a few seconds, then try again.',
   overlap: 'Someone else has part of that time. Pick another.',
   bad_time: 'That time has passed or is too far ahead. Pick another.',
   bad_name: 'Names need 1 to 24 characters.',
