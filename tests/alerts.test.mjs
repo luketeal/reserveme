@@ -110,7 +110,7 @@ test('your turn: at once when someone taps done, and by timer when nobody is loo
   await act('done', { visit: s.bathrooms[0].visit.id });
   assert.deepEqual(await titles(ben), ["It's your turn"]);
   await tick(); assert.equal((await deliver()).length, 0);
-  await d.pass(3); await tick();
+  await d.pass(2); await tick();
   assert.deepEqual(await titles(cy), ["It's your turn"]);
 });
 

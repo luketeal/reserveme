@@ -15,8 +15,6 @@ export interface Reservation {
 }
 export interface State {
   now: number;
-  /** Missing until the database has been updated with the latest setup.sql. */
-  turnMinutes?: number;
   /** Set once the alerts function is running. */
   alertKey?: string | null;
   people: { id: number; name: string }[]; bathrooms: Bathroom[]; reservations: Reservation[] }

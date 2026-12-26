@@ -171,7 +171,7 @@ function draw() {
   const reserved = waiting(b, all), held = b.status === 'held' ? reserved[0] : undefined;
   const next = reserved.find((r) => r.start > t && r.start < at(1));
   const who = visit?.who ?? held?.who ?? (b.status === 'turn' ? b.line[0]!.who : '');
-  const mine = isMe(who), left = visit ? visit.until - t : 0, limit = countdown(deadline(b, state) - t);
+  const mine = isMe(who), left = visit ? visit.until - t : 0, limit = countdown(deadline(b, all) - t);
 
   text('open-names', me ? `I'm ${me}` : 'Who are you?');
   $('open-alerts').hidden = !state.alertKey;
@@ -573,7 +573,7 @@ setInterval(() => {
   if (document.hidden || !key) return;
   if (state) draw();
   // Check every 3 seconds, and straight away when a countdown runs out.
-  const expired = state?.bathrooms.some((b) => deadline(b, state!) <= now()
+  const expired = state?.bathrooms.some((b) => deadline(b, state!.reservations) <= now()
     || (b.status === 'free' && waiting(b, state!.reservations).some((r) => r.start <= now())));
   if (Date.now() - lastRefresh >= (expired ? 900 : 3000)) { lastRefresh = Date.now(); void refresh(); }
 }, 1000);

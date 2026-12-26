@@ -39,24 +39,24 @@ test('going in when free, lining up when not', async () => {
   assert.deepEqual(names(v), ['Cy']);
 });
 
-test('a missed turn is skipped after 3 minutes, then the next person gets 3 full minutes', async () => {
+test('a missed turn is skipped after 2 minutes, then the next person gets 2 full minutes', async () => {
   let v = await act('need', { person: 'Ana', minutes: 5 });
   await act('need', { person: 'Ben', minutes: 2 });
   await act('need', { person: 'Cy', minutes: 2 });
   await act('done', { visit: v.b.visit.id });
-  await d.pass(2.9);
+  await d.pass(1.9);
   assert.deepEqual(names(await look()), ['Ben', 'Cy']);
   await d.pass(0.2);
   v = await look();
   assert.deepEqual(names(v), ['Cy']);
   assert.equal(v.b.status, 'turn');
-  await d.pass(2.8);
+  await d.pass(1.8);
   assert.deepEqual(names(await look()), ['Cy']);
   await d.pass(0.2);
   assert.equal((await look()).b.status, 'free');
 });
 
-test('skipping someone gives the next person their full time', async () => {
+test('skipping someone gives the next person a full 2 minutes', async () => {
   let v = await act('need', { person: 'Ana', minutes: 5 });
   await act('need', { person: 'Ben', minutes: 2 });
   await act('need', { person: 'Cy', minutes: 2 });
@@ -158,7 +158,7 @@ test('someone too long for the gap waits; someone short can go now', async () =>
   assert.equal(v.b.visit.who, 'Ben');
 });
 
-test('cancelling a blocking reservation gives the next in line their full time', async () => {
+test('cancelling a blocking reservation gives the next in line a full 2 minutes', async () => {
   const r = await reserve('Sam', 15);
   await d.pass(8);
   await act('need', { person: 'Ana', minutes: 10 });
@@ -169,7 +169,7 @@ test('cancelling a blocking reservation gives the next in line their full time',
 });
 
 test('hours of missed timeouts settle in the right order', async () => {
-  // Ana 0-5 (out at 7), Ben up 7 (skipped 10), Sam's 7:15 released at 17, Cy 15 min fits then (skipped 20)
+  // Ana 0-5 (out at 7), Ben up 7 (skipped 9), Sam's 7:15 released at 17, Cy 15 min fits then (skipped 19)
   await reserve('Sam', 15);
   await act('need', { person: 'Ana', minutes: 5 });
   await act('need', { person: 'Ben', minutes: 2 });
@@ -183,7 +183,7 @@ test('hours of missed timeouts settle in the right order', async () => {
   await d.pass(180);
   v = await look();
   assert.equal(v.b.status, 'free');
-  assert.equal(v.b.freeSince, start + 20 * MIN);
+  assert.equal(v.b.freeSince, start + 19 * MIN);
 });
 
 test('reservations cannot overlap, and can be changed', async () => {
@@ -320,24 +320,4 @@ test('knocking, answering, and clearing knocks when the visit ends', async () =>
   v = await act('need', { person: 'Dee', minutes: 5 });
   assert.equal(v.b.knocks.length, 0);
   await assert.rejects(act('answer_knock', { visit: v.b.visit.id, knock: old, reply: 'wait' }), /changed/);
-});
-
-test('a reservation ends a turn early, and keeps its own 2 minutes', async () => {
-  await reserve('Sam', 15);
-  await d.pass(6);
-  let v = await act('need', { person: 'Ana', minutes: 5 });
-  await act('need', { person: 'Ben', minutes: 2 });
-  await d.pass(6.5); // 7:12:30, Ben fits before 7:15
-  v = await act('done', { visit: v.b.visit.id });
-  assert.equal(v.b.status, 'turn');
-  await d.pass(2.4); // 7:14:54
-  assert.equal((await look()).b.status, 'turn');
-  await d.pass(0.1); // 7:15, only 2.5 minutes into the turn
-  v = await look();
-  assert.equal(v.b.status, 'held');
-  assert.deepEqual(names(v), []);
-  await d.pass(1.9);
-  assert.equal((await look()).b.status, 'held');
-  await d.pass(0.1);
-  assert.equal((await look()).b.status, 'free');
 });

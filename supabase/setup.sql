@@ -143,14 +143,9 @@ revoke all on all sequences in schema app from public, anon, authenticated;
 create or replace function app.clock() returns timestamptz
 language sql volatile set search_path = '' as $$ select clock_timestamp() $$;
 
--- How long someone has to check in, or to add time when theirs is up.
+-- How long someone has to check in, take their turn, or add time.
 create or replace function app.grace() returns interval
 language sql immutable set search_path = '' as $$ select interval '2 minutes' $$;
-
--- How long someone has to go in when it is their turn. A reservation that
--- starts sooner ends it early.
-create or replace function app.turn_grace() returns interval
-language sql immutable set search_path = '' as $$ select interval '3 minutes' $$;
 
 create or replace function app.ms(t timestamptz) returns bigint
 language sql immutable set search_path = '' as $$ select (extract(epoch from t) * 1000)::bigint $$;
@@ -223,7 +218,7 @@ create or replace function app.settle(p_bath bigint, t timestamptz) returns void
 language plpgsql set search_path = '' as $$
 declare
   b app.bathrooms; r app.reservations; h app.line;
-  up timestamptz; turn_ends timestamptz; held timestamptz; g interval := app.grace();
+  up timestamptz; held timestamptz; g interval := app.grace();
 begin
   loop
     select * into b from app.bathrooms where id = p_bath;
@@ -242,10 +237,9 @@ begin
                  else greatest(b.free_since, h.joined_at, b.settled_at) end;
       -- It is only their turn if they fit before the next reservation.
       if r.id is null or up + make_interval(mins => h.minutes) <= lower(r.during) then
-        turn_ends := least(up + app.turn_grace(), lower(r.during));
-        if turn_ends <= t then
+        if up + g <= t then
           delete from app.line where id = h.id;
-          update app.bathrooms set free_since = turn_ends, up_entry = null, up_at = null where id = p_bath;
+          update app.bathrooms set free_since = up + g, up_entry = null, up_at = null where id = p_bath;
           continue;
         end if;
         if b.up_entry is distinct from h.id then
@@ -289,7 +283,6 @@ create or replace function app.state(hid bigint, t timestamptz) returns jsonb
 language sql stable set search_path = '' as $$
   select jsonb_build_object(
     'now', app.ms(t),
-    'turnMinutes', extract(epoch from app.turn_grace()) / 60,
     'alertKey', (select public_key from app.alert_config),
     'people', coalesce((select jsonb_agg(jsonb_build_object('id', p.id, 'name', p.name) order by p.id)
                           from app.people p where p.household_id = hid), '[]'),
@@ -330,7 +323,7 @@ $$;
 -- Queues whatever one bathroom calls for right now. Call app.settle first.
 create or replace function app.queue_due(p_bath bigint, t timestamptz) returns void
 language plpgsql set search_path = '' as $$
-declare b app.bathrooms; r app.reservations; next_start timestamptz; ready timestamptz; who bigint;
+declare b app.bathrooms; r app.reservations; ready timestamptz; who bigint;
 begin
   select * into b from app.bathrooms where id = p_bath;
 
@@ -342,10 +335,8 @@ begin
   select * into r from app.reservations where bathroom_id = p_bath and status = 'waiting' order by lower(during) limit 1;
   if b.up_entry is not null then
     select person_id into who from app.line where id = b.up_entry;
-    next_start := least(b.up_at + app.turn_grace(), lower(r.during));
     perform app.queue_alert(who, 'turn', 'turn:' || b.up_entry || ':' || app.ms(b.up_at),
-      'It''s your turn', b.name || ' is free. Go in within ' ||
-        case when next_start - t > interval '2 minutes' then '3 minutes' else 'a couple of minutes' end || ' to keep your place.', next_start);
+      'It''s your turn', b.name || ' is free. Go in within 2 minutes to keep your place.', b.up_at + app.grace());
   end if;
 
   if r.id is not null then
