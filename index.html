@@ -1,0 +1,66 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Reserveme</title>
+<meta name="description" content="See if the bathroom is free, get in line, or reserve a time.">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="robots" content="noindex">
+<meta name="referrer" content="no-referrer">
+<meta name="theme-color" content="#e3e1de" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#2a2c2e" media="(prefers-color-scheme: dark)">
+<link rel="icon" href="/icon.svg" type="image/svg+xml">
+</head>
+<body>
+<p id="offline" role="status" hidden>Can't reach the server. Trying again…</p>
+<main id="hello" hidden><div>
+  <div><h1>Share the bathroom without the wait</h1><p class="lead">Get in line when you need to go. Reserve a time when you need longer.</p></div>
+  <div class="two">
+    <form class="card" id="create"><h2>Create a household</h2><p class="sub">You'll get a key to share with everyone you live with.</p>
+      <div><label for="first-bath">Name your first bathroom</label><input id="first-bath" maxlength="24" placeholder="Upstairs" autocomplete="off"></div>
+      <p class="bad" id="create-error" role="alert" hidden></p><button class="main">Create household</button></form>
+    <form class="card" id="login"><h2>Log in to a household</h2><p class="sub">Use the key someone at home shared with you.</p>
+      <div><label for="key">Household key</label><input id="key" autocomplete="off" autocapitalize="characters" spellcheck="false" placeholder="XXXX-XXXX-XXXX"></div>
+      <p class="bad" id="login-error" role="alert" hidden></p><button class="main">Log in</button></form>
+  </div>
+</div></main>
+<main id="app" hidden>
+  <section class="hero" id="hero">
+    <div class="top"><button id="open-house">Household</button><button id="open-names"></button></div>
+    <div class="tabs" id="tabs"></div>
+    <svg class="lock" viewBox="0 0 330 140" aria-hidden="true"><defs><linearGradient id="chrome" x2="0" y2="1"><stop stop-color="#f4f4f3"/><stop offset=".5" stop-color="#cbcdce"/><stop offset="1" stop-color="#9a9ea1"/></linearGradient><clipPath id="window"><rect x="24" y="44" width="128" height="52" rx="8"/></clipPath></defs><rect x="6" y="12" width="318" height="124" rx="26" opacity=".18"/><rect x="6" y="6" width="318" height="124" rx="26" fill="url(#chrome)"/><g clip-path="url(#window)"><g class="bolt" font-weight="600" font-size="24" fill="#fff" text-anchor="middle"><rect x="24" y="44" width="128" height="52" fill="#4a6070"/><text x="88" y="78">Vacant</text><rect id="lock-color" x="152" y="44" width="128" height="52"/><text x="216" y="78" id="lock-text"></text></g></g><rect x="24" y="44" width="128" height="52" rx="8" fill="none" stroke="#6a6f73" stroke-width="3"/><circle cx="252" cy="70" r="44" fill="#868b8f"/><circle cx="252" cy="67" r="43" fill="url(#chrome)"/><g class="turn"><rect x="241" y="30" width="22" height="80" rx="11" fill="#757a7e"/><rect x="243" y="30" width="16" height="76" rx="8" fill="#eeeeed"/></g></svg>
+    <div><h1 id="headline" aria-live="polite"></h1><p class="lead" id="detail"></p></div>
+    <div id="acts"></div>
+  </section>
+  <section class="plan">
+    <section><h2 class="small">In line</h2><ul id="line"></ul></section>
+    <div class="head"><h2 class="small">Reservations</h2><button class="quiet" id="new-reservation">Reserve a time</button></div>
+    <div id="days"></div>
+    <div id="scroll"><div id="grid"></div></div>
+  </section>
+</main>
+<dialog id="reserve" aria-labelledby="reserve-title"><form><h2 id="reserve-title"></h2>
+  <div><label for="reserve-name">Name</label><input id="reserve-name" list="people" maxlength="24" autocomplete="off" required><datalist id="people"></datalist></div>
+  <div><label for="reserve-start">Start</label><select id="reserve-start"></select></div>
+  <div role="group" aria-label="How long"><div class="chips" id="reserve-length"></div></div>
+  <div role="group" aria-labelledby="door-label"><p class="label" id="door-label">Can others come in?</p><div class="chips three" id="reserve-door"></div></div>
+  <p id="reserve-note" aria-live="polite"></p>
+  <div class="row"><button class="main" id="reserve-save"></button><button type="button" class="quiet bad" id="reserve-cancel">Cancel reservation</button><button type="button" class="quiet" data-close>Close</button></div>
+</form></dialog>
+<dialog id="names" aria-labelledby="names-title"><form><h2 id="names-title">Who are you?</h2>
+  <div id="known" class="stack"><p class="sub">Tap your name, or add a new one. The × removes someone, with their reservations and place in line.</p><div class="names" id="name-list"></div></div>
+  <div><label for="new-name">Your name</label><input id="new-name" maxlength="24" autocomplete="off"></div>
+  <div class="row"><button class="main">Continue</button><button type="button" class="quiet" data-close>Close</button></div>
+</form></dialog>
+<dialog id="house" aria-labelledby="house-title"><div class="stack"><h2 id="house-title">Your household</h2>
+  <p>Anyone with this key can use and change everything here. Save it somewhere safe, because it can't be recovered.</p>
+  <div class="key" id="house-key"></div><button class="quiet" id="copy-key">Copy key</button>
+  <h2 class="small">Bathrooms</h2><div id="bath-list" class="stack"></div>
+  <form id="add-bath" class="pair"><input id="new-bath" maxlength="24" aria-label="New bathroom name" placeholder="New bathroom" autocomplete="off"><button class="main">Add</button></form>
+  <div class="row"><button class="main" data-close>Done</button><button class="quiet" id="logout">Log out</button></div>
+</div></dialog>
+<dialog id="confirm" aria-labelledby="confirm-text"><div class="stack"><h2 id="confirm-text"></h2><p id="confirm-detail"></p><div class="row"><button class="main" id="confirm-yes"></button><button class="quiet" data-close>Keep</button></div></div></dialog>
+<div id="toast" role="status" popover="manual"><span></span><button>Undo</button></div>
+<script type="module" src="/src/main.ts"></script>
+</body>
+</html>
