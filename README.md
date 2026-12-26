@@ -4,7 +4,7 @@ A small web app for sharing bathrooms at home. See if one is free, get in line, 
 
 ## How it works
 
-- Create a household to get a key. Anyone with the key can use and change everything in that household, and it can't be recovered if everyone loses it.
+- Create a household to get a key and a link. The page address always includes the key (`.../#XXXX-XXXX-XXXX`), so sharing it lets someone straight in. Anyone with either can use and change everything in that household, and they can't be recovered if everyone loses them.
 - **Line:** pick how long you need. If the room is free you go straight in. When it's your turn you have 2 minutes to go in, or you're skipped.
 - **In use:** add time if you need it. Two minutes past your time you're signed out.
 - **Reservations:** 15 minutes to 1 hour, up to 7 days ahead. Check in within 2 minutes or the time is released. If the room is still in use, the 2 minutes start when it's free.
