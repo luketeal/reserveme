@@ -174,7 +174,7 @@ function draw() {
   const who = visit?.who ?? held?.who ?? (b.status === 'turn' ? b.line[0]!.who : '');
   const mine = isMe(who), left = visit ? visit.until - t : 0, limit = countdown(deadline(b, all) - t);
 
-  text('open-house', state.name || 'Household');
+  text('banner-name', state.name || 'Reserveme');
   text('house-title', state.name || 'Your household');
   text('open-names', me ? `I'm ${me}` : 'Who are you?');
   $('open-alerts').hidden = !state.alertKey;
