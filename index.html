@@ -16,10 +16,10 @@
 <main id="hello" hidden><div>
   <div><h1>Share the bathroom without the wait</h1><p class="lead">Get in line when you need to go. Reserve a time when you need longer.</p></div>
   <div class="two">
-    <form class="card" id="create"><h2>Create a household</h2><p class="sub">You'll get a key to share with everyone you live with.</p>
+    <form class="card" id="create"><h2>Create a household</h2><p class="sub">You'll get a link to share with everyone you live with.</p>
       <div><label for="first-bath">Name your first bathroom</label><input id="first-bath" maxlength="24" placeholder="Upstairs" autocomplete="off"></div>
       <p class="bad" id="create-error" role="alert" hidden></p><button class="main">Create household</button></form>
-    <form class="card" id="login"><h2>Log in to a household</h2><p class="sub">Use the key someone at home shared with you.</p>
+    <form class="card" id="login"><h2>Log in to a household</h2><p class="sub">Open the link someone at home shared, or enter the key here.</p>
       <div><label for="key">Household key</label><input id="key" autocomplete="off" autocapitalize="characters" spellcheck="false" placeholder="XXXX-XXXX-XXXX"></div>
       <p class="bad" id="login-error" role="alert" hidden></p><button class="main">Log in</button></form>
   </div>
@@ -53,8 +53,8 @@
   <div class="row"><button class="main">Continue</button><button type="button" class="quiet" data-close>Close</button></div>
 </form></dialog>
 <dialog id="house" aria-labelledby="house-title"><div class="stack"><h2 id="house-title">Your household</h2>
-  <p>Anyone with this key can use and change everything here. Save it somewhere safe, because it can't be recovered.</p>
-  <div class="key" id="house-key"></div><button class="quiet" id="copy-key">Copy key</button>
+  <p>Share the link to let someone in. Anyone with the link or key can use and change everything here. Save one somewhere safe, because they can't be recovered.</p>
+  <div class="key" id="house-key"></div><div class="row"><button class="main" id="copy-link">Copy link</button><button class="quiet" id="copy-key">Copy key</button></div>
   <h2 class="small">Bathrooms</h2><div id="bath-list" class="stack"></div>
   <form id="add-bath" class="pair"><input id="new-bath" maxlength="24" aria-label="New bathroom name" placeholder="New bathroom" autocomplete="off"><button class="main">Add</button></form>
   <div class="row"><button class="main" data-close>Done</button><button class="quiet" id="logout">Log out</button></div>

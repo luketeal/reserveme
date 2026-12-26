@@ -38,6 +38,12 @@ let busy = false;
 const now = () => Date.now() + clockOffset;
 const same = (a: string, b: string) => a.toLowerCase() === b.toLowerCase();
 const isMe = (who?: string) => !!me && !!who && same(who, me);
+/** Tidies a typed or linked key to XXXX-XXXX-XXXX. */
+const formatKey = (raw: string) => raw.toUpperCase().replace(/[^A-Z0-9]/g, '').match(/.{1,4}/g)?.join('-') ?? '';
+/** The key sits after "#", the part of an address browsers don't send to the web server. */
+const linkedKey = () => formatKey(location.hash);
+const houseLink = () => `${location.origin}${location.pathname}#${key}`;
+const showKeyInUrl = () => history.replaceState(null, '', key ? houseLink() : location.pathname);
 const bath = () => state!.bathrooms.find((b) => b.id === bathId) ?? state!.bathrooms[0]!;
 
 function accept(next: State, request: number) {
@@ -87,9 +93,10 @@ async function act(action: string, args: object, done?: string | ((r: { id: numb
   if (busy) return null;
   busy = true;
   document.body.classList.add('pending');
-  const request = ++requests;
+  const request = ++requests, k = key;
   try {
-    const result = await householdAction(key, action, args);
+    const result = await householdAction(k, action, args);
+    if (k !== key) return null;
     $('offline').hidden = true;
     accept(result.state, request);
     if (typeof done === 'string') say(done); else done?.(result);
@@ -229,8 +236,11 @@ function showSchedule(minute?: number) {
 // ---------------------------------------------------------------- getting in
 
 function enter(newKey: string, next: State, request: number) {
+  if (newKey !== key) { me = ''; saved.set('me', ''); } // names belong to a household
   key = newKey;
   saved.set('key', key);
+  showKeyInUrl();
+  drawn.clear();
   state = null;
   bathId = next.bathrooms[0]!.id;
   day = 0;
@@ -243,9 +253,27 @@ function leave() {
   state = null;
   shown = ++requests;
   for (const k of ['key', 'me', 'bath']) saved.set(k, '');
+  showKeyInUrl();
   drawn.clear();
-  document.querySelectorAll('dialog[open]').forEach((d) => (d as HTMLDialogElement).close());
+  closeDialogs();
   draw();
+}
+const closeDialogs = () => document.querySelectorAll<HTMLDialogElement>('dialog[open]').forEach((d) => d.close());
+
+/** Opens the household in a shared link. */
+async function openLink(linked: string) {
+  const request = ++requests;
+  try {
+    const next = await householdState(linked);
+    closeDialogs();
+    enter(linked, next, request);
+  } catch (e) {
+    showKeyInUrl();
+    if (key) { say(e instanceof ApiError && e.code === 'no_household' ? "That household link doesn't work" : explain(e)); void refresh(); return; }
+    draw();
+    input('key').value = linked;
+    fail('login-error', e);
+  }
 }
 async function submit(form: HTMLElement, errorId: string, run: () => Promise<void>) {
   const button = form.querySelector<HTMLButtonElement>('.main')!;
@@ -264,8 +292,8 @@ $('create').onsubmit = (e) => {
 $('login').onsubmit = (e) => {
   e.preventDefault();
   void submit($('login'), 'login-error', async () => {
-    const raw = input('key').value.toUpperCase().replace(/[^A-Z0-9]/g, '');
-    const typed = raw.match(/.{1,4}/g)?.join('-') ?? '';
+    // Accept a pasted link as well as a key.
+    const typed = formatKey(input('key').value.split('#').at(-1)!);
     const request = ++requests;
     enter(typed, await householdState(typed), request);
     input('key').value = '';
@@ -322,6 +350,7 @@ function ask(question: string, detail: string, yes: string, run: () => void) {
 function openHouse() {
   $('house-key').textContent = key;
   $('copy-key').textContent = 'Copy key';
+  $('copy-link').textContent = 'Copy link';
   drawBaths();
   dialog('house').showModal();
 }
@@ -331,10 +360,12 @@ function drawBaths() {
 }
 $('open-house').onclick = openHouse;
 $('open-names').onclick = () => openNames();
-$('copy-key').onclick = async () => {
-  try { await navigator.clipboard.writeText(key); $('copy-key').textContent = 'Copied'; }
-  catch { $('copy-key').textContent = 'Select the key above to copy it'; }
-};
+async function copy(id: string, value: string) {
+  try { await navigator.clipboard.writeText(value); $(id).textContent = 'Copied'; }
+  catch { $(id).textContent = "Couldn't copy. Use the key above"; }
+}
+$('copy-key').onclick = () => copy('copy-key', key);
+$('copy-link').onclick = () => copy('copy-link', houseLink());
 $('bath-list').onchange = async (e) => {
   const field = e.target as HTMLInputElement;
   await act('rename_bathroom', { bathroom: Number(field.dataset.rename), name: field.value }, 'Name saved');
@@ -352,7 +383,7 @@ $('add-bath').onsubmit = async (e) => {
   const name = input('new-bath').value.trim();
   if (name && await act('add_bathroom', { name })) { input('new-bath').value = ''; drawBaths(); }
 };
-$('logout').onclick = () => ask('Log out?', "You'll need the household key to get back in. Copy it first if you haven't saved it.", 'Log out', leave);
+$('logout').onclick = () => ask('Log out?', "You'll need the household link or key to get back in. Copy one first if you haven't saved it.", 'Log out', leave);
 
 // ------------------------------------------------------------- the main page
 
@@ -462,5 +493,14 @@ setInterval(() => {
   if (Date.now() - lastRefresh >= (expired ? 900 : 3000)) { lastRefresh = Date.now(); void refresh(); }
 }, 1000);
 document.addEventListener('visibilitychange', () => { if (!document.hidden) void refresh(); });
-draw();
-void refresh().then(() => { if (state) showSchedule(); });
+window.addEventListener('hashchange', () => {
+  const linked = linkedKey();
+  if (linked && linked !== key) void openLink(linked); else showKeyInUrl();
+});
+const linked = linkedKey();
+if (linked && linked !== key) void openLink(linked);
+else {
+  showKeyInUrl();
+  draw();
+  void refresh().then(() => { if (state) showSchedule(); });
+}

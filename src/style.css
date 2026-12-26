@@ -48,3 +48,4 @@ dialog form,.stack{display:grid;gap:15px}
 #offline{position:sticky;top:0;z-index:5;background:var(--bad);color:var(--bg);padding:8px 16px;text-align:center}
 #hello h1{max-width:16em}.pending{opacity:.6;pointer-events:none}
 .empty{padding:10px 0}#acts .row .main{flex:1}
+#house .row .main{flex:1}
