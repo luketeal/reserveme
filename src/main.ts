@@ -337,7 +337,9 @@ function be(name: string) {
   draw();
   const then = afterName;
   afterName = null;
-  then?.();
+  // Save a new name straight away. An action that was waiting for it saves it too.
+  if (then) then();
+  else if (!state!.people.some((p) => same(p.name, me))) void act('add_person', { person: me }, `${me} added`);
 }
 $('names').onsubmit = (e) => { e.preventDefault(); if (input('new-name').value.trim()) be(input('new-name').value); else input('new-name').focus(); };
 $('name-list').onclick = (e) => {
